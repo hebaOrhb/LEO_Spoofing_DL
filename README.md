@@ -1,40 +1,47 @@
-# LEO_Spoofing_DL
-## Spoofing Detection Methodology
+# LEO Satellite Signal Spoofing Detection
 
-We use the Aerial Spoofing Detection Dataset for binary classification.
-Legitimate recordings are labeled `0`, and spoofed recordings are
-labeled `1`. Each I/Q file is divided into non-overlapping windows of
-256 complex samples. Each window inherits the label and group ID of
-its source file.
+This project evaluates five models for detecting spoofed Iridium signals using the [Aerial Spoofing Detection Dataset](https://github.com/JosWigchert/AerialSpoofingDetectonDataset). Legitimate recordings are labeled `0`, and spoofed recordings are labeled `1`.
 
-### Train, Validation, and Test Split
+[View the notebook](LEO_Spoofing_DL.ipynb)
 
-The split is performed by I/Q file. All windows from the same file
-are assigned to exactly one split. For example, if a file is assigned
-to the test set, every window from that file stays in the test set.
+## Data Preparation and Splitting
 
-We use `StratifiedGroupKFold` with five folds and a random seed of 42.
-The first fold is used for testing, the second for validation, and
-the remaining three for training. This targets roughly 60% training,
-20% validation, and 20% testing. The actual percentages can differ
-because files contain different numbers of windows. Each split must
-contain both legitimate and spoofed examples.
+Each I/Q recording is divided into non-overlapping windows. The main train, validation, and test split is built from 256-sample windows using `StratifiedGroupKFold` with five folds and random seed `42`. The source file path serves as the group ID, keeping all windows from a file in the same split.
 
-| Split | Purpose |
+The first fold is used for testing, the second for validation, and the remaining three for training. The target proportions are approximately 60% training, 20% validation, and 20% testing. The actual proportions depend on the number of windows in each recording.
+
+The Sparse Autoencoder uses 1,000-sample windows generated from the same source-file assignments as the other models. Standardization statistics and histogram bin edges are computed from training data.
+
+## Models
+
+| Model | I/Q samples per window | Input and training |
+|---|---:|---|
+| Sparse Autoencoder | 1,000 | Converts each I/Q window into a 224 × 224 histogram. It trains on legitimate windows only using L-BFGS and uses reconstruction mean squared error as its detection score. |
+| 1D-CNN | 256 | Uses standardized I and Q channels and trains on both classes using Adam. |
+| MACNN variant | 256 | Uses standardized I and Q channels, multiscale convolutions, and channel attention. It trains on both classes using Adam. |
+| Isolation Forest | 256 | Uses standardized amplitude, power, spectral, and phase features. It fits on legitimate windows only. |
+| Random Forest | 256 | Uses the same extracted features and trains on both classes. It uses the predicted probability of spoofing as its detection score. |
+
+## Held-Out Test Results
+
+The final table reports **Test ROC-AUC, accuracy, average precision, recall, and false positive rate**. Decision thresholds are selected on the validation set and applied to the test set to produce classifications and confusion matrices. Test ROC-AUC is computed from the test scores before thresholding.
+
+In the held-out test run shown in the notebook, the **Sparse Autoencoder** achieved the highest **Test ROC-AUC (0.9373)** and **accuracy (86.58%)**. The **Random Forest** achieved the highest **spoofing recall (87.83%)**. The models use the same held-out source-file assignments, with window lengths as shown above.
+
+## Autoencoder Evaluation by Scenario and Altitude
+
+A separate five-fold evaluation trains the Sparse Autoencoder on legitimate windows from the training files in each fold. It then scores legitimate windows from the held-out files together with spoofed windows for each scenario and altitude.
+
+The notebook reports the 5th percentile, median, and 95th percentile of ROC-AUC across the five folds. For comparison with [Wigchert et al.](https://arxiv.org/abs/2412.16008), use the results for the corresponding scenario and altitude.
+
+## Output Files
+
+| File | Contents |
 |---|---|
-| Training | Fit the normalization parameters and train the models. The Sparse Autoencoder trains on legitimate windows only. The 1D-CNN and MACNN variant train on both classes. |
-| Validation | Monitor training and select one detection threshold per model. The autoencoder uses legitimate windows for early stopping and both classes for threshold selection. |
-| Test | Evaluate all three models on the same held-out files using their fixed validation thresholds. |
+| `spoofing_dl_results.csv` | Final held-out test metrics for the five models |
+| `sparse_autoencoder_auc_by_altitude_folds.csv` | Autoencoder ROC-AUC by fold, scenario, and altitude |
+| `sparse_autoencoder_auc_by_altitude.csv` | Autoencoder ROC-AUC summary by scenario and altitude |
 
-Normalization statistics are computed from the training split and
-applied to all three splits. The Sparse Autoencoder scores each window
-using reconstruction error. The 1D-CNN and MACNN variant output a
-spoofing score. We report ROC-AUC, average precision, recall, and false
-positive rate, along with a confusion matrix for each model.
+## Split Limitation
 
-### Split Limitation
-
-The current group ID is the source file path. This guarantees separation
-at the file level. Session-level separation requires a verified mapping
-from files to recording sessions or attack runs. If one session spans
-multiple files, those files must share a group ID before splitting.
+Grouping by source file keeps windows from the same file together. Holding out entire recording sessions would require a verified mapping that assigns all files from each session to the same group.
